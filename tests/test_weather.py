@@ -12,9 +12,9 @@ GOOD = {"name": "London", "weather": [{"description": "ясно"}],
 
 def test_coordinates_request():
     with patch.object(weather.api_client, "get_api_key", return_value="test"), \
-         patch.object(weather.api_client, "get", return_value=[{"lat": 0, "lon": -180, "name": "London"}]) as send:
+         patch.object(weather.api_client, "get", return_value=[{"lat": 0, "lon": -180, "name": "London", "country": "GB"}]) as send:
         assert weather.get_coordinates(" London ") == (0, -180)
-    assert send.call_args.kwargs["params"] == {"q": "London", "limit": 1, "appid": "test"}
+    assert send.call_args.kwargs["params"] == {"q": "London", "limit": 5, "appid": "test"}
     assert send.call_args.args[0].endswith("/geo/1.0/direct")
 
 
@@ -104,7 +104,7 @@ def test_missing_api_key():
 
 
 def test_geocoding_name_overrides_weather_locality():
-    place = [{"name": "Санкт-Петербург", "lat": 59.938732, "lon": 30.316229}]
+    place = [{"name": "Санкт-Петербург", "country": "RU", "lat": 59.938732, "lon": 30.316229}]
     local_weather = {**GOOD, "name": "Новая Голландия"}
     with patch.object(weather.api_client, "get_api_key", return_value="test"), \
          patch.object(weather.api_client, "get", side_effect=[place, local_weather]), \

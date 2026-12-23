@@ -123,15 +123,20 @@ def get_forecast_by_coordinates(latitude, longitude, now=None):
         raise ForecastError("Некорректные данные прогноза") from None
 
 
-def get_forecast(city=None, latitude=None, longitude=None, now=None):
+def get_forecast(city=None, latitude=None, longitude=None, now=None, selected_city=None):
     """Получить прогноз по городу или полной паре координат."""
-    if city is not None:
+    if selected_city is not None:
+        if city is not None or latitude is not None or longitude is not None:
+            raise weather.WeatherError("Укажите город или координаты")
+        place = weather.validate_city(selected_city)
+        latitude, longitude, canonical_name = place["lat"], place["lon"], place["name"]
+    elif city is not None:
         if latitude is not None or longitude is not None:
             raise weather.WeatherError("Укажите город или координаты")
         latitude, longitude, canonical_name = weather._geocode(city)
     elif latitude is None or longitude is None:
         raise weather.WeatherError("Укажите город или полную пару координат")
     result = get_forecast_by_coordinates(latitude, longitude, now=now)
-    if city is not None:
+    if city is not None or selected_city is not None:
         result = {**result, "city": canonical_name}
     return result

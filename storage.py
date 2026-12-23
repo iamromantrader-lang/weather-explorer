@@ -26,7 +26,10 @@ def load_weather(city=None, lat=None, lon=None):
     age = time.time() - timestamp
     if not 0 <= age < CACHE_LIFETIME:
         return None
-    if city is not None:
+    if lat is not None or lon is not None:
+        if lat is None or lon is None or data.get("lat") != lat or data.get("lon") != lon:
+            return None
+    elif city is not None:
         if not isinstance(data.get("city"), str) or data["city"].casefold() != city.strip().casefold():
             return None
     elif data.get("lat") != lat or data.get("lon") != lon:
