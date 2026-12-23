@@ -39,6 +39,8 @@ def test_local_names_and_fallback():
     assert display.city_name(city) == "Санкт-Петербург"
     assert display.city_name({"name": "London"}) == "London"
     assert display.country_name("RU") == "Россия"
+    assert display.country_name("TM") == "Туркменистан"
+    assert display.country_name("PL") == "Польша"
     assert display.country_name("ZZ") == "ZZ"
 
 
@@ -87,6 +89,41 @@ def test_daily_and_hourly_missing_values_and_midnight(capsys):
     assert "Количество снега" in hourly
     assert "Количество дождя" not in hourly
     assert "2026-12-23T" not in hourly
+
+
+def test_daily_columns_align_for_all_weekdays(capsys):
+    days = [{"date": f"2026-12-{day}", "complete": True,
+             "temperature_min": 1, "temperature_max": 2,
+             "description": "ясно"} for day in range(21, 28)]
+    display.show_forecast({"city": "Москва", "daily": days}, daily=True)
+    rows = [line for line in capsys.readouterr().out.splitlines() if " | " in line]
+    assert len(rows) == 8
+    assert len({tuple(index for index, character in enumerate(row) if character == "|")
+                for row in rows}) == 1
+    assert all(weekday in rows[index + 1] for index, weekday in enumerate(display.WEEKDAYS))
+
+
+def test_hourly_wind_direction_and_speed_share_one_line(capsys):
+    items = [
+        {"local_time": "2026-12-23T21:00:00+03:00", "temperature": 5,
+         "description": "ясно", "wind_direction": "Ю",
+         "wind_direction_degrees": 171, "wind_speed": 4.8, "wind_gust": 8.7},
+        {"local_time": "2026-12-24T00:00:00+03:00", "temperature": 6,
+         "description": "ясно", "wind_speed": 4.7}]
+    display.show_forecast({"city": "Москва", "timezone_offset": 10800,
+                           "next_24_hours": items}, daily=False)
+    output = capsys.readouterr().out
+    assert "южный (171°), " in output and "4,8 м/с" in output
+    assert "Порывы ветра:" in output and "8,7 м/с" in output
+    assert "Направление ветра:" not in output
+    assert output.count("Порывы ветра:") == 1
+
+
+def test_hourly_direction_without_speed_is_preserved(capsys):
+    item = {"local_time": "2026-12-23T21:00:00+03:00", "temperature": 5,
+            "description": "ясно", "wind_direction_degrees": 171}
+    display.show_forecast({"city": "Москва", "next_24_hours": [item]}, daily=False)
+    assert "Направление ветра: " in capsys.readouterr().out
 
 
 def test_comparison_equal_and_small_difference(capsys):

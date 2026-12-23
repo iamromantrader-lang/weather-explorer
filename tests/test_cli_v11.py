@@ -65,3 +65,25 @@ def test_comparison_and_api_error_return_to_menu(capsys):
          patch.object(cli.forecast, "get_forecast", side_effect=ApiError("Ошибка OpenWeather HTTP 401")):
         cli.main()
     assert "Ошибка OpenWeather HTTP 401" in capsys.readouterr().out
+
+
+def test_city_choices_hide_duplicate_region_and_keep_unknown_names(capsys):
+    places = [
+        {"name": "Moscow", "local_names": {"ru": "Москва"}, "state": "Moscow",
+         "country": "RU", "lat": 55.7504461, "lon": 37.6174943},
+        {"name": "Moscow", "local_names": {"ru": "Москва"}, "state": "Idaho",
+         "country": "US", "lat": 46.7324, "lon": -117.0002},
+        {"name": "Berkarar obasy", "state": "Ahal Region", "country": "TM",
+         "lat": 37.4187, "lon": 60.4270},
+        {"name": "Moscow", "local_names": {"ru": "Москва"},
+         "state": "Łódź Voivodeship", "country": "PL", "lat": 51.8158, "lon": 19.6574},
+    ]
+    with patch("builtins.input", side_effect=["Москва", "0"]), \
+         patch.object(cli, "find_cities", return_value=places):
+        assert cli._choose_city() is None
+    output = capsys.readouterr().out
+    assert "Москва, Moscow" not in output
+    assert "Москва, Idaho, США" in output
+    assert "Berkarar obasy, Ahal Region, Туркменистан" in output
+    assert "Москва, Łódź Voivodeship, Польша" in output
+    assert "55.7504, 37.6175" in output

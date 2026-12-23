@@ -1,5 +1,6 @@
 from unittest.mock import patch
 import os
+import json
 
 import pytest
 from colorama import Fore
@@ -120,3 +121,80 @@ def test_city_cache_uses_requested_name_after_locality_mismatch(tmp_path, monkey
     assert "Город: " in output and "Saint Petersburg" in output
     assert cli.storage.load_weather(city="Новая Голландия") is None
     assert cli.storage.load_weather(lat=59.938732, lon=30.316229) is not None
+
+
+def test_offline_city_name_restores_weather_and_requires_consent(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli.storage, "CACHE_FILE", tmp_path / "weather_cache.json")
+    report = {**WEATHER, "city": "Moscow", "city_ru": "Москва"}
+    cli.storage.save_weather("Moscow", 55.75, 37.61, report)
+    error = ApiError("Сетевая ошибка", network_error=True)
+    with patch("builtins.input", side_effect=["1", "  мОсква  ", "д", "1", "Париж", "6"]), \
+         patch.object(cli, "find_cities", side_effect=error), \
+         patch.object(cli, "get_current_weather") as get:
+        cli.main()
+    get.assert_not_called()
+    output = capsys.readouterr().out
+    assert "Город: " in output and "Москва" in output
+    assert "Источник: кэш текущей погоды" in output
+    assert "Сетевая ошибка" in output
+
+
+def test_offline_city_name_refusal_returns_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli.storage, "CACHE_FILE", tmp_path / "weather_cache.json")
+    cli.storage.save_weather("Moscow", 55.75, 37.61, WEATHER)
+    with patch("builtins.input", side_effect=["1", "Moscow", "н", "6"]), \
+         patch.object(cli, "find_cities", side_effect=ApiError("Сетевая ошибка", network_error=True)):
+        cli.main()
+    assert "Сетевая ошибка" in capsys.readouterr().out
+
+
+def test_coordinate_cache_displays_saved_russian_name(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli.storage, "CACHE_FILE", tmp_path / "weather_cache.json")
+    report = {**WEATHER, "city": "Moscow", "city_ru": "Москва"}
+    cli.storage.save_weather("Moscow", 55.75, 37.61, report)
+    with patch("builtins.input", side_effect=["2", "55.75", "37.61", "д", "6"]), \
+         patch.object(cli, "get_current_weather",
+                      side_effect=ApiError("Сетевая ошибка", network_error=True)):
+        cli.main()
+    output = capsys.readouterr().out
+    assert "Местоположение: " in output and "Москва" in output
+    assert "Moscow" not in output
+
+
+def test_name_cache_uses_one_read_for_data_and_identity(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli.storage, "CACHE_FILE", tmp_path / "weather_cache.json")
+    cli.storage.save_weather("Moscow", 55.75, 37.61,
+                             {**WEATHER, "city": "Moscow", "city_ru": "Москва"},
+                             country="RU")
+    original_load = cli.storage._load
+    with patch("builtins.input", side_effect=["1", "Москва", "д", "6"]), \
+         patch.object(cli, "find_cities", side_effect=ApiError("Сетевая ошибка", network_error=True)), \
+         patch.object(cli.storage, "_load", wraps=original_load) as load:
+        cli.main()
+    assert load.call_count == 1
+    assert "Сохранённый город: Москва, Россия" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("field", ["country", "state"])
+def test_corrupt_weather_location_metadata_returns_to_menu(tmp_path, monkeypatch, capsys, field):
+    monkeypatch.setattr(cli.storage, "CACHE_FILE", tmp_path / "weather_cache.json")
+    cli.storage.save_weather("Moscow", 55.75, 37.61, WEATHER)
+    data = json.loads(cli.storage.CACHE_FILE.read_text(encoding="utf-8"))
+    data[field] = []
+    cli.storage.CACHE_FILE.write_text(json.dumps(data), encoding="utf-8")
+    with patch("builtins.input", side_effect=["1", "Moscow", "6"]), \
+         patch.object(cli, "find_cities", side_effect=ApiError("Сетевая ошибка", network_error=True)):
+        cli.main()
+    output = capsys.readouterr().out
+    assert "Сетевая ошибка" in output and "Выход." in output
+
+
+def test_offline_city_without_confirmed_cache_identity_is_not_offered(capsys):
+    with patch("builtins.input", side_effect=["1", "Москва", "6"]), \
+         patch.object(cli, "find_cities",
+                      side_effect=ApiError("Сетевая ошибка", network_error=True)), \
+         patch.object(cli.storage, "load_weather", return_value=(WEATHER, 1000)):
+        cli.main()
+    output = capsys.readouterr().out
+    assert "Сетевая ошибка" in output
+    assert "Использовать сохранённые данные" not in output

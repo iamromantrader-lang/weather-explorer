@@ -1,5 +1,8 @@
 from datetime import datetime, timezone
 from unittest.mock import patch
+import json
+
+import pytest
 
 import cli
 import forecast
@@ -92,3 +95,54 @@ def test_successful_forecast_saves_normalized_intervals():
     assert args[:5] == ("London", "GB", 51.5, -0.1, 0)
     assert args[5][0]["temperature"] == 5
     assert "secret" not in str(args)
+
+
+def test_forecast_cache_name_aliases_and_old_format(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "FORECAST_CACHE_FILE", tmp_path / "forecast_cache.json")
+    with patch.object(storage.time, "time", return_value=1000):
+        storage.save_forecast("Saint Petersburg", "RU", 59.938732, 30.316229,
+                              10800, INTERVALS, requested_city="Питер",
+                              city_ru="Санкт-Петербург")
+    with patch.object(storage.time, "time", return_value=1100):
+        for name in ("Saint Petersburg", "  САНКТ-ПЕТЕРБУРГ  ", "питер"):
+            data, _ = storage.load_forecast(city=name)
+            assert data["city_ru"] == "Санкт-Петербург"
+        assert storage.load_forecast(city="Москва") is None
+        assert storage.load_forecast(55.75, 37.61) is None
+        assert storage.load_forecast(city="Питер", country="US") is None
+    with patch.object(storage.time, "time", return_value=11800):
+        assert storage.load_forecast(city="Питер") is None
+    with patch.object(storage.time, "time", return_value=1000):
+        storage.save_forecast("Saint Petersburg", "RU", 59.938732, 30.316229,
+                              10800, INTERVALS)
+    with patch.object(storage.time, "time", return_value=1100):
+        assert storage.load_forecast(city="Saint Petersburg") is not None
+        assert storage.load_forecast(city="Санкт-Петербург") is None
+
+
+def test_cli_offline_city_name_restores_russian_forecast(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(storage, "FORECAST_CACHE_FILE", tmp_path / "forecast_cache.json")
+    storage.save_forecast("Saint Petersburg", "RU", 59.938732, 30.316229,
+                          10800, INTERVALS, city_ru="Санкт-Петербург")
+    with patch("builtins.input", side_effect=["3", "1", " санкт-петербург ", "д", "6"]), \
+         patch.object(cli, "find_cities", side_effect=ApiError("Сетевая ошибка", network_error=True)), \
+         patch.object(cli.forecast, "get_forecast") as get, \
+         patch.object(cli.display, "show_forecast") as show:
+        cli.main()
+    get.assert_not_called()
+    assert show.call_args.args[0]["city"] == "Санкт-Петербург"
+    assert "Источник: прогнозный кэш" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("field", ["country", "state"])
+def test_corrupt_forecast_location_metadata_returns_to_menu(tmp_path, monkeypatch, capsys, field):
+    monkeypatch.setattr(storage, "FORECAST_CACHE_FILE", tmp_path / "forecast_cache.json")
+    storage.save_forecast("Moscow", "RU", 55.75, 37.61, 10800, INTERVALS)
+    data = json.loads(storage.FORECAST_CACHE_FILE.read_text(encoding="utf-8"))
+    data[field] = []
+    storage.FORECAST_CACHE_FILE.write_text(json.dumps(data), encoding="utf-8")
+    with patch("builtins.input", side_effect=["3", "1", "Moscow", "6"]), \
+         patch.object(cli, "find_cities", side_effect=ApiError("Сетевая ошибка", network_error=True)):
+        cli.main()
+    output = capsys.readouterr().out
+    assert "Сетевая ошибка" in output and "Выход." in output

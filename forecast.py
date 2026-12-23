@@ -89,7 +89,8 @@ def from_cached(data, now=None):
     current = datetime.now(timezone.utc) if now is None else now.astimezone(timezone.utc)
     start = current.timestamp()
     future = [item for item in data["intervals"] if item["timestamp"] > start]
-    return {"city": data["city"], "timezone_offset": data["timezone_offset"],
+    return {"city": data.get("city_ru") or data["city"],
+            "timezone_offset": data["timezone_offset"],
             "intervals": future,
             "next_24_hours": [item for item in future if item["timestamp"] <= start + 86400],
             "daily": _daily(future)}
@@ -126,8 +127,6 @@ def get_forecast_by_coordinates(latitude, longitude, now=None):
             current = now.astimezone(timezone.utc)
         else:
             raise ValueError
-        normalized = {"city": name.strip(), "country": city.get("country"),
-                      "timezone_offset": offset, "intervals": intervals}
         start = current.timestamp()
         result = {"city": name.strip(), "timezone_offset": offset,
                   "intervals": intervals,
@@ -159,10 +158,18 @@ def get_forecast(city=None, latitude=None, longitude=None, now=None, selected_ci
     result = get_forecast_by_coordinates(latitude, longitude, now=now)
     if city is not None or selected_city is not None:
         result = {**result, "city": canonical_name}
-        if selected_city is not None and "intervals" in result:
+        if "intervals" in result:
+            russian_name = (place.get("local_names", {}).get("ru")
+                            if selected_city is not None else None)
+            requested_name = (selected_city.get("requested_name")
+                              if selected_city is not None else city.strip())
             try:
-                storage.save_forecast(canonical_name, place["country"], latitude, longitude,
-                                      result["timezone_offset"], result["intervals"])
+                storage.save_forecast(canonical_name,
+                                      place["country"] if selected_city is not None else None,
+                                      latitude, longitude, result["timezone_offset"],
+                                      result["intervals"], requested_city=requested_name,
+                                      city_ru=russian_name,
+                                      state=place.get("state") if selected_city is not None else None)
             except RuntimeError:
                 pass
     return result

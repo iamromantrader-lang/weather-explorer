@@ -186,9 +186,18 @@ def get_current_weather(city=None, latitude=None, longitude=None, selected_city=
     weather = get_weather_by_coordinates(latitude, longitude)
     if city is not None or selected_city is not None:
         weather["city"] = canonical_name
+        russian_name = (place.get("local_names", {}).get("ru")
+                        if selected_city is not None else None)
+        if russian_name:
+            weather["city_ru"] = russian_name
     try:
-        storage.save_weather(city.strip() if city is not None else canonical_name if selected_city is not None else None,
-                             float(latitude), float(longitude), weather)
+        saved_name = (city.strip() if city is not None else
+                      selected_city.get("requested_name", canonical_name)
+                      if selected_city is not None else None)
+        identity = ({"country": place["country"], "state": place.get("state")}
+                    if selected_city is not None else {})
+        storage.save_weather(saved_name, float(latitude), float(longitude), weather,
+                             **identity)
     except RuntimeError:
         pass  # Недоступный кэш не скрывает успешный ответ API.
     return weather

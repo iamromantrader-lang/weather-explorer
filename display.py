@@ -7,7 +7,8 @@ LINE = "═" * 38
 SEPARATOR = "─" * 38
 COUNTRIES = {"RU": "Россия", "GB": "Великобритания", "US": "США", "CA": "Канада",
              "DE": "Германия", "FR": "Франция", "ES": "Испания", "IT": "Италия",
-             "CN": "Китай", "JP": "Япония", "IN": "Индия", "BR": "Бразилия"}
+             "CN": "Китай", "JP": "Япония", "IN": "Индия", "BR": "Бразилия",
+             "TM": "Туркменистан", "PL": "Польша"}
 WIND = dict(zip(("С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ"),
                 ("северное", "северо-восточное", "восточное", "юго-восточное",
                  "южное", "юго-западное", "западное", "северо-западное")))
@@ -58,7 +59,7 @@ def field(label, value):
 def show_weather(data, place=None):
     heading("ТЕКУЩАЯ ПОГОДА")
     field("Город" if place is not None else "Местоположение",
-          city_name(place) if place else data["city"])
+          city_name(place) if place else data.get("city_ru") or data["city"])
     country = data.get("country_code") or (place.get("country") if place else None)
     if country:
         field("Страна", country_name(country))
@@ -118,7 +119,8 @@ def show_forecast(result, daily):
     if daily:
         heading("ПРОГНОЗ НА 5 ДНЕЙ")
         print(result["city"])
-        columns = (("Дата", 21), ("Мин", 8), ("Макс", 8), ("Осадки", 8),
+        date_width = max(len(f"00.00.0000 {weekday}") for weekday in WEEKDAYS)
+        columns = (("Дата", date_width), ("Мин", 8), ("Макс", 8), ("Осадки", 8),
                    ("Дождь", 9), ("Снег", 9), ("Данные", 15))
         print(" | ".join(f"{title:<{width}}" for title, width in columns))
         for day in result["daily"]:
@@ -152,10 +154,17 @@ def show_forecast(result, daily):
                 direction = WIND.get(item.get("wind_direction"), item.get("wind_direction"))
                 if direction in WIND.values():
                     direction = direction[:-2] + "ый"
+                degrees = item.get("wind_direction_degrees")
+                if degrees is not None:
+                    angle = f"{number(degrees, 0)}°"
+                    direction = f"{direction} ({angle})" if direction else angle
                 wind = f"{number(item['wind_speed'])} м/с"
                 field("Ветер", f"{direction}, {wind}" if direction else wind)
+            elif "wind_direction_degrees" in item:
+                field("Направление ветра", f"{number(item['wind_direction_degrees'], 0)}°")
+            elif "wind_direction" in item:
+                field("Направление ветра", WIND.get(item["wind_direction"], item["wind_direction"]))
             for key, label, unit, digits in (
-                ("wind_direction_degrees", "Направление ветра", "°", 0),
                 ("wind_gust", "Порывы ветра", " м/с", 1),
                 ("rain_3h", "Количество дождя", " мм", 1),
                 ("snow_3h", "Количество снега", " мм", 1)):

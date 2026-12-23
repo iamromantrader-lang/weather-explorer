@@ -17,7 +17,11 @@ def _warning(message):
     print(f"{Fore.YELLOW}{message}{Style.RESET_ALL}")
 
 
-def _choose_city():
+def _cacheable_error(exc):
+    return exc.network_error or str(exc) == "Ошибка OpenWeather HTTP 429"
+
+
+def _choose_city(allow_cache=False):
     query = input("Название города (или 0 для отмены): ").strip()
     if query == "0":
         _warning("Операция отменена.")
@@ -25,25 +29,40 @@ def _choose_city():
     if not query:
         _warning("Укажите название города.")
         return None
-    places = find_cities(query)
-    if len(places) == 1:
-        return places[0]
-    for number, place in enumerate(places, 1):
-        region = f", {place['state']}" if place.get("state") else ""
-        print(f"{Fore.CYAN}{number}{Style.RESET_ALL}. {display.city_name(place)}{region}, "
-              f"{display.country_name(place['country'])} ({place['lat']:.4f}, {place['lon']:.4f})")
-    choice = input("Номер города (0 — отмена): ").strip()
-    if choice == "0":
-        _warning("Операция отменена.")
-        return None
-    if not choice.isdecimal():
-        _warning("Укажите номер из списка.")
-        return None
     try:
-        return select_city(places, int(choice))
-    except WeatherError:
-        _warning("Укажите номер из списка.")
-        return None
+        places = find_cities(query)
+    except ApiError as exc:
+        if allow_cache and _cacheable_error(exc):
+            return {"cache_query": query, "error": exc}
+        raise
+    if len(places) == 1:
+        chosen = places[0]
+    else:
+        for number, place in enumerate(places, 1):
+            region = (place.get("state") or "").strip()
+            names = (place["name"], place.get("local_names", {}).get("ru", ""))
+            if region and region.casefold() not in {name.strip().casefold() for name in names}:
+                region = f", {region}"
+            else:
+                region = ""
+            print(f"{Fore.CYAN}{number}{Style.RESET_ALL}. {display.city_name(place)}{region}, "
+                  f"{display.country_name(place['country'])} ({place['lat']:.4f}, {place['lon']:.4f})")
+        choice = input("Номер города (0 — отмена): ").strip()
+        if choice == "0":
+            _warning("Операция отменена.")
+            return None
+        if not choice.isdecimal():
+            _warning("Укажите номер из списка.")
+            return None
+        try:
+            chosen = select_city(places, int(choice))
+        except WeatherError:
+            _warning("Укажите номер из списка.")
+            return None
+    names = (chosen["name"], chosen.get("local_names", {}).get("ru", ""))
+    if " ".join(query.split()).casefold() not in {" ".join(name.split()).casefold() for name in names}:
+        return {**chosen, "requested_name": query}
+    return chosen
 
 
 def _coordinates():
@@ -56,7 +75,9 @@ def _coordinates():
 
 
 def _offer_cache(city=None, coordinates=None):
-    if city is not None:
+    if isinstance(city, str):
+        saved = storage.load_weather(city=city, include_location=True)
+    elif city is not None:
         saved = storage.load_weather(lat=city["lat"], lon=city["lon"])
     elif coordinates is not None:
         try:
@@ -67,10 +88,22 @@ def _offer_cache(city=None, coordinates=None):
         return False
     if not saved:
         return False
+    if isinstance(city, str):
+        try:
+            location = saved[2]
+            name = location.get("city_ru") or location.get("canonical_city") or location.get("city")
+            country = location.get("country") or saved[0].get("country_code")
+            region = f", {location['state']}" if location.get("state") else ""
+            country_label = f", {display.country_name(country)}" if country else ""
+            _warning(f"Сохранённый город: {name}{region}{country_label} "
+                     f"({location['lat']:.4f}, {location['lon']:.4f}).")
+        except (ValueError, TypeError, KeyError, IndexError, OverflowError):
+            _warning("Сохранённые данные повреждены.")
+            return False
     _warning("Сеть недоступна. Использовать сохранённые данные? [д/н]")
     if input("Ваш выбор: ").strip().casefold() not in ("д", "да"):
         return False
-    data, fetched_at = saved
+    data, fetched_at = saved[:2]
     received = datetime.fromtimestamp(fetched_at, tz=timezone.utc)
     age_minutes = int((datetime.now(timezone.utc) - received).total_seconds() // 60)
     try:
@@ -80,7 +113,12 @@ def _offer_cache(city=None, coordinates=None):
         _warning(f"Источник: кэш текущей погоды. Сохранённые данные получены "
                  f"{display.date(local.isoformat())}, {display.time(local.isoformat())} "
                  f"({display.timezone_label(offset)}); возраст: {age_minutes} мин.")
-        display.show_weather(data, city)
+        place = city
+        if isinstance(city, str):
+            place = {"name": data["city"]}
+            if data.get("city_ru"):
+                place["local_names"] = {"ru": data["city_ru"]}
+        display.show_weather(data, place)
     except (ValueError, TypeError, KeyError, OverflowError):
         _warning("Сохранённые данные повреждены.")
         return False
@@ -91,8 +129,12 @@ def _current(choice):
     city = None
     coordinates = None
     if choice == "1":
-        city = _choose_city()
+        city = _choose_city(allow_cache=True)
         if city is None:
+            return
+        if "cache_query" in city:
+            if not _offer_cache(city=city["cache_query"]):
+                print(f"{Fore.RED}{city['error']}{Style.RESET_ALL}")
             return
     else:
         coordinates = _coordinates()
@@ -117,7 +159,7 @@ def _forecast(choice):
     city = None
     coordinates = None
     if mode == "1":
-        city = _choose_city()
+        city = _choose_city(allow_cache=True)
         if city is None:
             return
     elif mode == "2":
@@ -129,16 +171,21 @@ def _forecast(choice):
         return
     cached = False
     try:
+        if city is not None and "cache_query" in city:
+            raise city["error"]
         if city is not None:
             result = forecast.get_forecast(selected_city=city)
         else:
             result = forecast.get_forecast(latitude=coordinates[0], longitude=coordinates[1])
     except ApiError as exc:
-        if not (exc.network_error or str(exc) == "Ошибка OpenWeather HTTP 429"):
+        if not _cacheable_error(exc):
             raise
         if city is not None:
-            saved = storage.load_forecast(city["lat"], city["lon"],
-                                          city=city["name"], country=city["country"])
+            if "cache_query" in city:
+                saved = storage.load_forecast(city=city["cache_query"])
+            else:
+                saved = storage.load_forecast(city["lat"], city["lon"],
+                                              city=city["name"], country=city["country"])
         else:
             try:
                 saved = storage.load_forecast(float(coordinates[0]), float(coordinates[1]))
@@ -146,6 +193,17 @@ def _forecast(choice):
                 saved = None
         if not saved:
             raise
+        if city is not None and "cache_query" in city:
+            try:
+                data = saved[0]
+                name = data.get("city_ru") or data["city"]
+                region = f", {data['state']}" if data.get("state") else ""
+                country = f", {display.country_name(data['country'])}" if data.get("country") else ""
+                _warning(f"Сохранённый город: {name}{region}{country} "
+                         f"({data['lat']:.4f}, {data['lon']:.4f}).")
+            except (ValueError, TypeError, KeyError, IndexError, OverflowError):
+                _warning("Сохранённые данные повреждены.")
+                return
         _warning("Прогноз из кэша доступен. Использовать сохранённые данные? [д/н]")
         if input("Ваш выбор: ").strip().casefold() not in ("д", "да"):
             raise
@@ -164,7 +222,7 @@ def _forecast(choice):
         except (ValueError, TypeError, KeyError, OverflowError):
             _warning("Сохранённые данные повреждены.")
             return
-    if city is not None:
+    if city is not None and "cache_query" not in city:
         result = {**result, "city": display.city_name(city)}
     try:
         display.show_forecast(result, daily=choice == "3")
