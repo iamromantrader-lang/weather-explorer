@@ -1,4 +1,4 @@
-"""Единая точка запуска Currency Explorer."""
+"""Точка запуска Weather Explorer."""
 
 from cli import main
 
