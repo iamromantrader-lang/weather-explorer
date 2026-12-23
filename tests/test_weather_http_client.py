@@ -21,6 +21,9 @@ def test_get_passes_params_and_timeout():
     (requests.Timeout(SECRET), "время"),
     (requests.ConnectionError(SECRET), "Сетевая"),
     (requests.HTTPError(response=Mock(status_code=401)), "HTTP 401"),
+    (requests.HTTPError(response=Mock(status_code=429)), "HTTP 429"),
+    (requests.HTTPError(response=Mock(status_code=500)), "HTTP 500"),
+    (requests.HTTPError(response=Mock(status_code=503)), "HTTP 503"),
 ])
 def test_errors_hide_key(error, expected):
     with patch.object(api_client.requests, "get", side_effect=error):
