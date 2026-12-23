@@ -3,6 +3,7 @@
 import math
 
 import api_client
+import storage
 
 BASE_URL = "https://api.openweathermap.org"
 
@@ -64,10 +65,11 @@ def get_weather_by_coordinates(latitude, longitude):
                 or any(isinstance(v, bool) or not isinstance(v, (int, float))
                        or not math.isfinite(v) for v in values)):
             raise ValueError
-        return {"city": name, "temperature": values[0],
+        weather = {"city": name, "temperature": values[0],
                 "feels_like": values[1], "description": description,
                 "humidity": values[2], "pressure": values[3],
                 "wind_speed": values[4]}
+        return weather
     except (TypeError, KeyError, IndexError, ValueError, OverflowError):
         raise WeatherError("Некорректные данные погоды") from None
 
@@ -80,4 +82,10 @@ def get_current_weather(city=None, latitude=None, longitude=None):
         latitude, longitude = get_coordinates(city)
     elif latitude is None or longitude is None:
         raise WeatherError("Укажите город или полную пару координат")
-    return get_weather_by_coordinates(latitude, longitude)
+    weather = get_weather_by_coordinates(latitude, longitude)
+    try:
+        storage.save_weather(city.strip() if city is not None else None,
+                             float(latitude), float(longitude), weather)
+    except RuntimeError:
+        pass  # Недоступный кэш не скрывает успешный ответ API.
+    return weather

@@ -1,5 +1,8 @@
 """Русскоязычное консольное меню Weather Explorer."""
 
+from datetime import datetime
+
+import storage
 from colorama import Fore, Style, just_fix_windows_console
 
 from api_client import ApiError
@@ -50,7 +53,20 @@ def main():
                 print(f"{Fore.YELLOW}Неизвестный пункт меню.{Style.RESET_ALL}")
                 continue
             _show_weather(result)
-        except (ApiError, WeatherError) as exc:
+        except ApiError as exc:
+            if exc.network_error:
+                saved = storage.load_weather(city=city) if choice == "1" else storage.load_weather(
+                    lat=float(latitude), lon=float(longitude))
+                if saved:
+                    print(f"{Fore.YELLOW}Сеть недоступна. Использовать сохранённые данные? [д/н]{Style.RESET_ALL}")
+                    if input("Ваш выбор: ").strip().casefold() in ("д", "да"):
+                        weather, fetched_at = saved
+                        received = datetime.fromtimestamp(fetched_at).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+                        print(f"{Fore.YELLOW}Сохранённые данные, получены {received}{Style.RESET_ALL}")
+                        _show_weather(weather)
+                        continue
+            print(f"{Fore.RED}{exc}{Style.RESET_ALL}")
+        except WeatherError as exc:
             print(f"{Fore.RED}{exc}{Style.RESET_ALL}")
         except (KeyboardInterrupt, EOFError):
             print(f"\n{Fore.YELLOW}Выход.{Style.RESET_ALL}")

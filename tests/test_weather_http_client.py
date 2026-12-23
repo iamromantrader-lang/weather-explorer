@@ -57,3 +57,39 @@ def test_missing_key(monkeypatch):
 def test_url_with_query_is_rejected():
     with pytest.raises(api_client.ApiError, match="адрес"):
         api_client.get(URL + "?appid=" + SECRET)
+
+
+@pytest.fixture(autouse=True)
+def no_retry_wait():
+    with patch.object(api_client.time, "sleep"):
+        yield
+
+
+@pytest.mark.parametrize("error", [requests.Timeout("slow"), requests.ConnectionError("offline"),
+                                   requests.HTTPError(response=Mock(status_code=429))])
+def test_retry_three_times_then_succeed(error):
+    response = Mock()
+    response.json.return_value = {"ok": True}
+    with patch.object(api_client.requests, "get", side_effect=[error, error, error, response]) as send, \
+         patch.object(api_client.time, "sleep") as sleep:
+        assert api_client.get(URL, {"appid": SECRET}) == {"ok": True}
+    assert send.call_count == 4
+    assert [call.args[0] for call in sleep.call_args_list] == [1, 2, 4]
+
+
+@pytest.mark.parametrize("status", [401, 403, 500])
+def test_no_retry_for_permanent_http_error(status):
+    with patch.object(api_client.requests, "get", side_effect=requests.HTTPError(response=Mock(status_code=status))) as send, \
+         patch.object(api_client.time, "sleep") as sleep:
+        with pytest.raises(api_client.ApiError, match=f"HTTP {status}"):
+            api_client.get(URL)
+    send.assert_called_once()
+    sleep.assert_not_called()
+
+
+def test_network_error_flag_after_retries():
+    with patch.object(api_client.requests, "get", side_effect=requests.ConnectionError("offline")) as send:
+        with pytest.raises(api_client.ApiError) as caught:
+            api_client.get(URL)
+    assert caught.value.network_error is True
+    assert send.call_count == 4

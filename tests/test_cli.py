@@ -66,3 +66,21 @@ def test_missing_key_returns_to_menu(capsys):
 def test_eof_exits_cleanly(capsys):
     run_menu([EOFError()])
     assert "Выход." in capsys.readouterr().out
+
+
+def test_offers_matching_cache_after_network_failure(capsys):
+    with patch("builtins.input", side_effect=["1", "London", "д", "3"]), \
+         patch.object(cli, "get_current_weather", side_effect=ApiError("Сетевая ошибка", network_error=True)), \
+         patch.object(cli.storage, "load_weather", return_value=(WEATHER, 1000)) as load:
+        cli.main()
+    load.assert_called_once_with(city="London")
+    output = capsys.readouterr().out
+    assert "Сохранённые данные" in output and "Город: London" in output
+
+
+def test_no_cache_shows_network_error(capsys):
+    with patch("builtins.input", side_effect=["2", "0", "0", "3"]), \
+         patch.object(cli, "get_current_weather", side_effect=ApiError("Сетевая ошибка", network_error=True)), \
+         patch.object(cli.storage, "load_weather", return_value=None):
+        cli.main()
+    assert "Сетевая ошибка" in capsys.readouterr().out
