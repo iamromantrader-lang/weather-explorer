@@ -16,9 +16,10 @@ def compare_weather(first_city, second_city):
         try:
             reports.append(weather.get_current_weather(selected_city=place))
         except (api_client.ApiError, weather.WeatherError) as exc:
-            raise ComparisonError(
-                f"Не удалось получить погоду для {place['name']} ({place['country']}): {exc}"
-            ) from exc
+            error = ComparisonError(
+                f"Не удалось получить погоду для {place['name']} ({place['country']}): {exc}")
+            error.place = place
+            raise error from exc
     keys = ("temperature", "feels_like", "description", "humidity", "pressure",
             "wind_speed", "visibility_km")
     first = {key: reports[0][key] for key in keys if key in reports[0]}

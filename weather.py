@@ -87,6 +87,9 @@ def validate_city(place):
                   "lat": latitude, "lon": longitude}
         if state is not None:
             result["state"] = state.strip()
+        local_names = place.get("local_names")
+        if isinstance(local_names, dict) and isinstance(local_names.get("ru"), str) and local_names["ru"].strip():
+            result["local_names"] = {"ru": local_names["ru"].strip()}
         return result
     except (TypeError, KeyError, ValueError, WeatherError):
         raise WeatherError("Некорректные данные геокодирования") from None

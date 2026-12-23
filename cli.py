@@ -1,13 +1,13 @@
 """Русскоязычное консольное меню Weather Explorer."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+import os
 
-from colorama import Fore, Style, just_fix_windows_console
+from colorama import Fore, Style, init, just_fix_windows_console
 
 import comparison
 import display
 import forecast
-import recommendations
 import storage
 from api_client import ApiError
 from weather import WeatherError, find_cities, get_current_weather, select_city
@@ -15,36 +15,6 @@ from weather import WeatherError, find_cities, get_current_weather, select_city
 
 def _warning(message):
     print(f"{Fore.YELLOW}{message}{Style.RESET_ALL}")
-
-
-def _show_weather(data):
-    lines = (
-        f"Город: {data['city']}",
-        f"Температура: {data['temperature']} °C",
-        f"Ощущается как: {data['feels_like']} °C",
-        f"Описание: {data['description']}",
-        f"Влажность: {data['humidity']} %",
-        f"Атмосферное давление: {data['pressure']} гПа",
-        f"Скорость ветра: {data['wind_speed']} м/с",
-    )
-    for line in lines:
-        print(f"{Fore.GREEN}{line}{Style.RESET_ALL}")
-    extra = (("country_code", "Код страны", ""),
-             ("wind_direction_degrees", "Направление ветра", "°"),
-             ("wind_direction", "Сторона света", ""),
-             ("wind_gust", "Порывы ветра", "м/с"),
-             ("visibility_km", "Видимость", "км"),
-             ("cloudiness", "Облачность", "%"),
-             ("pressure_mm_hg", "Давление", "мм рт. ст."),
-             ("sunrise", "Восход", ""),
-             ("sunset", "Закат", ""),
-             ("timezone_offset", "Смещение часового пояса", "с"),
-             ("weather_time", "Время погодных данных", ""))
-    for key, label, unit in extra:
-        if key in data:
-            print(f"{Fore.GREEN}{label}: {data[key]} {unit}".rstrip() + Style.RESET_ALL)
-    for advice in recommendations.recommend(data):
-        print(f"{Fore.GREEN}Совет по одежде: {advice}{Style.RESET_ALL}")
 
 
 def _choose_city():
@@ -60,8 +30,8 @@ def _choose_city():
         return places[0]
     for number, place in enumerate(places, 1):
         region = f", {place['state']}" if place.get("state") else ""
-        print(f"{Fore.CYAN}{number}{Style.RESET_ALL}. {place['name']}{region}, "
-              f"{place['country']} ({place['lat']}, {place['lon']})")
+        print(f"{Fore.CYAN}{number}{Style.RESET_ALL}. {display.city_name(place)}{region}, "
+              f"{display.country_name(place['country'])} ({place['lat']:.4f}, {place['lon']:.4f})")
     choice = input("Номер города (0 — отмена): ").strip()
     if choice == "0":
         _warning("Операция отменена.")
@@ -77,8 +47,8 @@ def _choose_city():
 
 
 def _coordinates():
-    latitude = input("Широта (или 0 для нулевой широты): ").strip()
-    longitude = input("Долгота: ").strip()
+    latitude = input("Введите широту (от -90 до 90): ").strip()
+    longitude = input("Введите долготу (от -180 до 180): ").strip()
     if not latitude or not longitude:
         _warning("Укажите широту и долготу.")
         return None
@@ -103,9 +73,17 @@ def _offer_cache(city=None, coordinates=None):
     data, fetched_at = saved
     received = datetime.fromtimestamp(fetched_at, tz=timezone.utc)
     age_minutes = int((datetime.now(timezone.utc) - received).total_seconds() // 60)
-    _warning(f"Источник: кэш текущей погоды. Сохранённые данные, получены "
-             f"{received:%Y-%m-%d %H:%M:%S} UTC; возраст: {age_minutes} мин.")
-    _show_weather(data)
+    try:
+        offset = data.get("timezone_offset", 0)
+        zone = timezone(timedelta(seconds=offset))
+        local = received.astimezone(zone)
+        _warning(f"Источник: кэш текущей погоды. Сохранённые данные получены "
+                 f"{display.date(local.isoformat())}, {display.time(local.isoformat())} "
+                 f"({display.timezone_label(offset)}); возраст: {age_minutes} мин.")
+        display.show_weather(data, city)
+    except (ValueError, TypeError, KeyError, OverflowError):
+        _warning("Сохранённые данные повреждены.")
+        return False
     return True
 
 
@@ -125,7 +103,7 @@ def _current(choice):
             result = get_current_weather(selected_city=city)
         else:
             result = get_current_weather(latitude=coordinates[0], longitude=coordinates[1])
-        _show_weather(result)
+        display.show_weather(result, city)
     except ApiError as exc:
         if not (exc.network_error and _offer_cache(city, coordinates)):
             print(f"{Fore.RED}{exc}{Style.RESET_ALL}")
@@ -149,6 +127,7 @@ def _forecast(choice):
     else:
         _warning("Неизвестный способ поиска.")
         return
+    cached = False
     try:
         if city is not None:
             result = forecast.get_forecast(selected_city=city)
@@ -173,9 +152,26 @@ def _forecast(choice):
         data, fetched_at = saved
         received = datetime.fromtimestamp(fetched_at, tz=timezone.utc)
         age_minutes = int((datetime.now(received.tzinfo) - received).total_seconds() // 60)
-        _warning(f"Источник: прогнозный кэш. Получен: {received:%Y-%m-%d %H:%M:%S} UTC; возраст: {age_minutes} мин.")
-        result = forecast.from_cached(data)
-    display.show_forecast(result, daily=choice == "3")
+        try:
+            offset = data.get("timezone_offset", 0)
+            zone = timezone(timedelta(seconds=offset))
+            local = received.astimezone(zone)
+            _warning(f"Источник: прогнозный кэш. Получен: "
+                     f"{display.date(local.isoformat())}, {display.time(local.isoformat())} "
+                     f"({display.timezone_label(offset)}); возраст: {age_minutes} мин.")
+            result = forecast.from_cached(data)
+            cached = True
+        except (ValueError, TypeError, KeyError, OverflowError):
+            _warning("Сохранённые данные повреждены.")
+            return
+    if city is not None:
+        result = {**result, "city": display.city_name(city)}
+    try:
+        display.show_forecast(result, daily=choice == "3")
+    except (ValueError, TypeError, KeyError, OverflowError):
+        if not cached:
+            raise
+        _warning("Сохранённые данные повреждены.")
 
 
 def _compare():
@@ -192,9 +188,12 @@ def _compare():
 
 def main():
     """Показывать меню до выхода пользователя."""
-    just_fix_windows_console()
+    if os.environ.get("NO_COLOR"):
+        init(strip=True)
+    else:
+        just_fix_windows_console()
     while True:
-        print(f"\n{Fore.GREEN}WEATHER EXPLORER v1.1{Style.RESET_ALL}")
+        print(f"\n{Fore.GREEN}WEATHER EXPLORER v1.1.1{Style.RESET_ALL}")
         for number, title in ((1, "Текущая погода по городу"),
                               (2, "Текущая погода по координатам"),
                               (3, "Прогноз на 5 дней"),
@@ -215,7 +214,15 @@ def main():
                 _compare()
             else:
                 _warning("Неизвестный пункт меню.")
-        except (ApiError, WeatherError, forecast.ForecastError, comparison.ComparisonError) as exc:
+        except comparison.ComparisonError as exc:
+            if getattr(exc, "place", None) is not None and exc.__cause__ is not None:
+                place = exc.place
+                print(f"{Fore.RED}Не удалось получить погоду для "
+                      f"{display.city_name(place)} ({display.country_name(place['country'])}): "
+                      f"{exc.__cause__}{Style.RESET_ALL}")
+            else:
+                print(f"{Fore.RED}{exc}{Style.RESET_ALL}")
+        except (ApiError, WeatherError, forecast.ForecastError) as exc:
             print(f"{Fore.RED}{exc}{Style.RESET_ALL}")
         except (KeyboardInterrupt, EOFError):
             print(f"\n{Fore.YELLOW}Выход.{Style.RESET_ALL}")

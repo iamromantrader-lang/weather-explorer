@@ -18,8 +18,8 @@ def test_choose_second_city_without_regeocoding(capsys):
     find.assert_called_once_with("London")
     get.assert_called_once_with(selected_city=PLACES[1])
     output = capsys.readouterr().out
-    assert "England" in output and "CA" in output and "43.0" in output
-    assert "Совет по одежде" in output
+    assert "England" in output and "Канада" in output and "43.0000" in output
+    assert "Рекомендации" in output
 
 
 def test_cancel_and_invalid_selection(capsys):
@@ -44,7 +44,7 @@ def test_daily_and_hourly_forecast_tables(capsys):
         cli.main()
     assert get.call_count == 2
     output = capsys.readouterr().out
-    assert "неполный день" in output and "Местное время" in output
+    assert "Неполный день" in output and "ПРОГНОЗ НА 24 ЧАСА" in output
     assert "75" in output and "дождь" in output
 
 
