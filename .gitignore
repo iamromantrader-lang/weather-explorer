@@ -12,8 +12,6 @@ secrets.*
 *.pem
 *.key
 *.tmp
-currency_rate.json
-currency_rate.*.tmp
 *.log
 *.swp
 .idea/
