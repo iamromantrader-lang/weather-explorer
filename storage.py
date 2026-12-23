@@ -32,7 +32,11 @@ def load_weather(city=None, lat=None, lon=None):
     elif data.get("lat") != lat or data.get("lon") != lon:
         return None
     weather = data.get("weather")
-    if not isinstance(weather, dict) or set(weather) != {"city", "temperature", "feels_like", "description", "humidity", "pressure", "wind_speed"}:
+    required = {"city", "temperature", "feels_like", "description", "humidity", "pressure", "wind_speed"}
+    optional = {"country_code", "wind_direction_degrees", "wind_direction", "wind_gust",
+                "visibility_km", "cloudiness", "pressure_mm_hg", "sunrise", "sunset",
+                "timezone_offset", "weather_time"}
+    if not isinstance(weather, dict) or not required <= set(weather) or not set(weather) <= required | optional:
         return None
     return weather, timestamp
 

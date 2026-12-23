@@ -21,6 +21,20 @@ def _show_weather(data):
     )
     for line in lines:
         print(f"{Fore.GREEN}{line}{Style.RESET_ALL}")
+    extra = (("country_code", "Код страны", ""),
+             ("wind_direction_degrees", "Направление ветра", "°"),
+             ("wind_direction", "Сторона света", ""),
+             ("wind_gust", "Порывы ветра", "м/с"),
+             ("visibility_km", "Видимость", "км"),
+             ("cloudiness", "Облачность", "%"),
+             ("pressure_mm_hg", "Давление", "мм рт. ст."),
+             ("sunrise", "Восход", ""),
+             ("sunset", "Закат", ""),
+             ("timezone_offset", "Смещение часового пояса", "с"),
+             ("weather_time", "Время погодных данных", ""))
+    for key, label, unit in extra:
+        if key in data:
+            print(f"{Fore.GREEN}{label}: {data[key]} {unit}".rstrip() + Style.RESET_ALL)
 
 
 def main():

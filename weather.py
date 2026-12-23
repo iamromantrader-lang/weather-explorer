@@ -1,6 +1,7 @@
 """Получение текущей погоды через OpenWeather."""
 
 import math
+from datetime import datetime, timedelta, timezone
 
 import api_client
 import storage
@@ -10,6 +11,28 @@ BASE_URL = "https://api.openweathermap.org"
 
 class WeatherError(ValueError):
     """Некорректный ввод или ответ погодного API."""
+
+
+def _optional_number(data, key, minimum=None, maximum=None):
+    value = data.get(key)
+    if value is None:
+        return None
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or (minimum is not None and value < minimum)
+            or (maximum is not None and value > maximum)):
+        raise ValueError
+    return value
+
+
+def _local_time(timestamp, offset):
+    if (isinstance(timestamp, bool) or not isinstance(timestamp, int)
+            or timestamp < 0):
+        raise ValueError
+    return datetime.fromtimestamp(timestamp, timezone(timedelta(seconds=offset))).isoformat()
+
+
+def _wind_direction(degrees):
+    return ("С", "СВ", "В", "ЮВ", "Ю", "ЮЗ", "З", "СЗ")[int((degrees + 22.5) // 45) % 8]
 
 
 def _coordinate(value, name, limit):
@@ -79,6 +102,36 @@ def get_weather_by_coordinates(latitude, longitude):
                 "feels_like": values[1], "description": description,
                 "humidity": values[2], "pressure": values[3],
                 "wind_speed": values[4]}
+        country = data.get("sys", {}).get("country")
+        if country is not None:
+            if not isinstance(country, str) or not country.strip():
+                raise ValueError
+            weather["country_code"] = country
+        direction = _optional_number(wind, "deg", 0, 360)
+        if direction is not None:
+            weather["wind_direction_degrees"] = direction
+            weather["wind_direction"] = _wind_direction(direction)
+        gust = _optional_number(wind, "gust", 0)
+        if gust is not None:
+            weather["wind_gust"] = gust
+        visibility = _optional_number(data, "visibility", 0)
+        if visibility is not None:
+            weather["visibility_km"] = visibility / 1000
+        clouds = _optional_number(data.get("clouds", {}), "all", 0, 100)
+        if clouds is not None:
+            weather["cloudiness"] = clouds
+        weather["pressure_mm_hg"] = main["pressure"] * 0.7500617
+        offset = _optional_number(data, "timezone", -43200, 50400)
+        if offset is not None:
+            if not isinstance(offset, int):
+                raise ValueError
+            weather["timezone_offset"] = offset
+            for source, target in ((data.get("sys", {}), "sunrise"),
+                                   (data.get("sys", {}), "sunset"),
+                                   (data, "dt")):
+                if target in source:
+                    weather[{"sunrise": "sunrise", "sunset": "sunset",
+                             "dt": "weather_time"}[target]] = _local_time(source[target], offset)
         return weather
     except (TypeError, KeyError, IndexError, ValueError, OverflowError):
         raise WeatherError("Некорректные данные погоды") from None
