@@ -12,11 +12,11 @@ secrets.*
 *.pem
 *.key
 *.tmp
-currency_rate.json
-currency_rate.*.tmp
 *.log
 *.swp
 .idea/
 .vscode/
 weather_cache.json
 weather_cache.*.tmp
+forecast_cache.json
+forecast_cache.*.tmp

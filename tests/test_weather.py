@@ -5,6 +5,11 @@ import pytest
 import api_client
 import weather
 
+
+@pytest.fixture(autouse=True)
+def isolated_weather_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(weather.storage, "CACHE_FILE", tmp_path / "weather_cache.json")
+
 GOOD = {"name": "London", "weather": [{"description": "ясно"}],
         "main": {"temp": 12, "feels_like": 10, "humidity": 60, "pressure": 1012},
         "wind": {"speed": 3.5}}
@@ -12,9 +17,9 @@ GOOD = {"name": "London", "weather": [{"description": "ясно"}],
 
 def test_coordinates_request():
     with patch.object(weather.api_client, "get_api_key", return_value="test"), \
-         patch.object(weather.api_client, "get", return_value=[{"lat": 0, "lon": -180, "name": "London"}]) as send:
+         patch.object(weather.api_client, "get", return_value=[{"lat": 0, "lon": -180, "name": "London", "country": "GB"}]) as send:
         assert weather.get_coordinates(" London ") == (0, -180)
-    assert send.call_args.kwargs["params"] == {"q": "London", "limit": 1, "appid": "test"}
+    assert send.call_args.kwargs["params"] == {"q": "London", "limit": 5, "appid": "test"}
     assert send.call_args.args[0].endswith("/geo/1.0/direct")
 
 
@@ -24,7 +29,7 @@ def test_weather_request_at_boundaries():
         result = weather.get_weather_by_coordinates(-90, 180)
     assert result == {"city": "London", "temperature": 12, "feels_like": 10,
                       "description": "ясно", "humidity": 60, "pressure": 1012,
-                      "wind_speed": 3.5}
+                      "wind_speed": 3.5, "pressure_mm_hg": 1012 * 0.7500617}
     assert send.call_args.kwargs["params"] == {"lat": -90, "lon": 180,
           "units": "metric", "lang": "ru", "appid": "test"}
     assert send.call_args.args[0].endswith("/data/2.5/weather")
@@ -104,7 +109,7 @@ def test_missing_api_key():
 
 
 def test_geocoding_name_overrides_weather_locality():
-    place = [{"name": "Санкт-Петербург", "lat": 59.938732, "lon": 30.316229}]
+    place = [{"name": "Санкт-Петербург", "country": "RU", "lat": 59.938732, "lon": 30.316229}]
     local_weather = {**GOOD, "name": "Новая Голландия"}
     with patch.object(weather.api_client, "get_api_key", return_value="test"), \
          patch.object(weather.api_client, "get", side_effect=[place, local_weather]), \
@@ -121,3 +126,47 @@ def test_direct_coordinates_keep_weather_locality():
         result = weather.get_current_weather(latitude=59.938732, longitude=30.316229)
     assert result["city"] == "Новая Голландия"
     save.assert_called_once_with(None, 59.938732, 30.316229, result)
+
+
+def test_extended_current_weather():
+    data = {**GOOD, "sys": {"country": "RU", "sunrise": 0, "sunset": 3600},
+            "wind": {"speed": 3.5, "deg": 225, "gust": 7.2},
+            "visibility": 7500, "clouds": {"all": 80}, "timezone": 10800, "dt": 7200}
+    with patch.object(weather.api_client, "get_api_key", return_value="test"), \
+         patch.object(weather.api_client, "get", return_value=data):
+        result = weather.get_weather_by_coordinates(0, 0)
+    assert result["country_code"] == "RU"
+    assert (result["wind_direction_degrees"], result["wind_direction"], result["wind_gust"]) == (225, "ЮЗ", 7.2)
+    assert result["visibility_km"] == 7.5
+    assert result["cloudiness"] == 80
+    assert result["pressure_mm_hg"] == pytest.approx(759.0624404)
+    assert result["pressure"] == 1012
+    assert result["sunrise"] == "1970-01-01T03:00:00+03:00"
+    assert result["sunset"] == "1970-01-01T04:00:00+03:00"
+    assert result["weather_time"] == "1970-01-01T05:00:00+03:00"
+
+
+def test_missing_optional_weather_fields():
+    with patch.object(weather.api_client, "get_api_key", return_value="test"), \
+         patch.object(weather.api_client, "get", return_value=GOOD):
+        result = weather.get_weather_by_coordinates(0, 0)
+    assert set(result) == {"city", "temperature", "feels_like", "description", "humidity",
+                           "pressure", "wind_speed", "pressure_mm_hg"}
+
+
+@pytest.mark.parametrize("degrees, expected", [(0, "С"), (22.49, "С"), (22.5, "СВ"),
+    (67.5, "В"), (112.5, "ЮВ"), (157.5, "Ю"), (202.5, "ЮЗ"),
+    (247.5, "З"), (292.5, "СЗ"), (337.5, "С"), (360, "С")])
+def test_wind_direction_boundaries(degrees, expected):
+    assert weather._wind_direction(degrees) == expected
+
+
+@pytest.mark.parametrize("offset, expected", [(19800, "05:30:00+05:30"),
+    (-12600, "20:30:00-03:30"), (20700, "05:45:00+05:45")])
+def test_city_timezone_offsets(offset, expected):
+    data = {**GOOD, "timezone": offset, "dt": 0}
+    with patch.object(weather.api_client, "get_api_key", return_value="test"), \
+         patch.object(weather.api_client, "get", return_value=data):
+        result = weather.get_weather_by_coordinates(0, 0)
+    assert result["timezone_offset"] == offset
+    assert result["weather_time"].endswith(expected)

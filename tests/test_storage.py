@@ -26,3 +26,15 @@ def test_missing_or_corrupt_cache(tmp_path, monkeypatch):
     assert storage.load_weather(city="London") is None
     storage.CACHE_FILE.write_text("broken")
     assert storage.load_weather(city="London") is None
+
+
+def test_v1_cache_and_extended_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "CACHE_FILE", tmp_path / "weather_cache.json")
+    with patch.object(storage.time, "time", return_value=1000):
+        storage.save_weather("London", 0, 0, WEATHER)
+    with patch.object(storage.time, "time", return_value=1100):
+        assert storage.load_weather(city="London")[0] == WEATHER
+        extended = {**WEATHER, "country_code": "GB", "wind_gust": 5,
+                    "pressure_mm_hg": 757.56, "weather_time": "1970-01-01T01:00:00+01:00"}
+        storage.save_weather("London", 0, 0, extended)
+        assert storage.load_weather(city="London")[0] == extended
