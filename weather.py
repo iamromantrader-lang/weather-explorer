@@ -24,8 +24,8 @@ def _coordinate(value, name, limit):
     return number
 
 
-def get_coordinates(city):
-    """Вернуть пару (широта, долгота) для первого найденного города."""
+def _geocode(city):
+    """Вернуть координаты и каноническое название первого найденного города."""
     if not isinstance(city, str) or not city.strip():
         raise WeatherError("Укажите название города")
     data = api_client.get(
@@ -38,10 +38,20 @@ def get_coordinates(city):
         raise WeatherError("Город не найден")
     try:
         place = data[0]
-        return (_coordinate(place["lat"], "широта", 90),
-                _coordinate(place["lon"], "долгота", 180))
+        latitude = _coordinate(place["lat"], "широта", 90)
+        longitude = _coordinate(place["lon"], "долгота", 180)
+        name = place["name"]
+        if not isinstance(name, str) or not name.strip():
+            raise WeatherError("Некорректное название города")
+        return latitude, longitude, name.strip()
     except (TypeError, KeyError, IndexError, WeatherError):
         raise WeatherError("Некорректные данные геокодирования") from None
+
+
+def get_coordinates(city):
+    """Вернуть пару (широта, долгота) для первого найденного города."""
+    latitude, longitude, _ = _geocode(city)
+    return latitude, longitude
 
 
 def get_weather_by_coordinates(latitude, longitude):
@@ -79,10 +89,12 @@ def get_current_weather(city=None, latitude=None, longitude=None):
     if city is not None:
         if latitude is not None or longitude is not None:
             raise WeatherError("Укажите город или координаты")
-        latitude, longitude = get_coordinates(city)
+        latitude, longitude, canonical_name = _geocode(city)
     elif latitude is None or longitude is None:
         raise WeatherError("Укажите город или полную пару координат")
     weather = get_weather_by_coordinates(latitude, longitude)
+    if city is not None:
+        weather["city"] = canonical_name
     try:
         storage.save_weather(city.strip() if city is not None else None,
                              float(latitude), float(longitude), weather)

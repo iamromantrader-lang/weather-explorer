@@ -84,3 +84,17 @@ def test_no_cache_shows_network_error(capsys):
          patch.object(cli.storage, "load_weather", return_value=None):
         cli.main()
     assert "Сетевая ошибка" in capsys.readouterr().out
+
+
+def test_city_cache_uses_requested_name_after_locality_mismatch(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli.storage, "CACHE_FILE", tmp_path / "weather_cache.json")
+    weather = {**WEATHER, "city": "Saint Petersburg"}
+    cli.storage.save_weather("Saint Petersburg", 59.938732, 30.316229, weather)
+    with patch("builtins.input", side_effect=["1", "Saint Petersburg", "д", "3"]), \
+         patch.object(cli, "get_current_weather", side_effect=ApiError("Сетевая ошибка", network_error=True)):
+        cli.main()
+    output = capsys.readouterr().out
+    assert "Сохранённые данные" in output
+    assert "Город: Saint Petersburg" in output
+    assert cli.storage.load_weather(city="Новая Голландия") is None
+    assert cli.storage.load_weather(lat=59.938732, lon=30.316229) is not None

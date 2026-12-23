@@ -12,7 +12,7 @@ GOOD = {"name": "London", "weather": [{"description": "ясно"}],
 
 def test_coordinates_request():
     with patch.object(weather.api_client, "get_api_key", return_value="test"), \
-         patch.object(weather.api_client, "get", return_value=[{"lat": 0, "lon": -180}]) as send:
+         patch.object(weather.api_client, "get", return_value=[{"lat": 0, "lon": -180, "name": "London"}]) as send:
         assert weather.get_coordinates(" London ") == (0, -180)
     assert send.call_args.kwargs["params"] == {"q": "London", "limit": 1, "appid": "test"}
     assert send.call_args.args[0].endswith("/geo/1.0/direct")
@@ -31,10 +31,12 @@ def test_weather_request_at_boundaries():
 
 
 def test_current_weather_by_city():
-    with patch.object(weather, "get_coordinates", return_value=(0, 0)) as geo, \
-         patch.object(weather, "get_weather_by_coordinates", return_value=GOOD) as current:
-        assert weather.get_current_weather(city="London") == GOOD
+    with patch.object(weather, "_geocode", return_value=(0, 0, "London")) as geo, \
+         patch.object(weather, "get_weather_by_coordinates", return_value={"city": "District"}) as current, \
+         patch.object(weather.storage, "save_weather") as save:
+        assert weather.get_current_weather(city="London") == {"city": "London"}
     geo.assert_called_once_with("London")
+    save.assert_called_once_with("London", 0.0, 0.0, {"city": "London"})
     current.assert_called_once_with(0, 0)
 
 
@@ -99,3 +101,23 @@ def test_missing_api_key():
         with pytest.raises(api_client.ApiError, match="OPENWEATHER_API_KEY"):
             weather.get_current_weather(latitude=0, longitude=0)
     send.assert_not_called()
+
+
+def test_geocoding_name_overrides_weather_locality():
+    place = [{"name": "Санкт-Петербург", "lat": 59.938732, "lon": 30.316229}]
+    local_weather = {**GOOD, "name": "Новая Голландия"}
+    with patch.object(weather.api_client, "get_api_key", return_value="test"), \
+         patch.object(weather.api_client, "get", side_effect=[place, local_weather]), \
+         patch.object(weather.storage, "save_weather") as save:
+        result = weather.get_current_weather(city="Saint Petersburg")
+    assert result["city"] == "Санкт-Петербург"
+    save.assert_called_once_with("Saint Petersburg", 59.938732, 30.316229, result)
+
+
+def test_direct_coordinates_keep_weather_locality():
+    with patch.object(weather.api_client, "get_api_key", return_value="test"), \
+         patch.object(weather.api_client, "get", return_value={**GOOD, "name": "Новая Голландия"}), \
+         patch.object(weather.storage, "save_weather") as save:
+        result = weather.get_current_weather(latitude=59.938732, longitude=30.316229)
+    assert result["city"] == "Новая Голландия"
+    save.assert_called_once_with(None, 59.938732, 30.316229, result)
