@@ -44,7 +44,8 @@ def test_selected_city_skips_geocoding_for_weather_and_forecast():
         assert weather.get_current_weather(selected_city=PLACES[1])["city"] == "London"
     geo.assert_not_called()
     current.assert_called_once_with(43.0, -81.2)
-    save.assert_called_once_with("London", 43.0, -81.2, {"city": "London"})
+    save.assert_called_once_with("London", 43.0, -81.2, {"city": "London"},
+                                 country="CA", state=None)
     with patch.object(forecast.weather, "_geocode") as geo, \
          patch.object(forecast, "get_forecast_by_coordinates", return_value={"city": "District"}) as get:
         assert forecast.get_forecast(selected_city=PLACES[1])["city"] == "London"

@@ -119,6 +119,39 @@ def test_geocoding_name_overrides_weather_locality():
     save.assert_called_once_with("Saint Petersburg", 59.938732, 30.316229, result)
 
 
+def test_selected_city_preserves_russian_name_in_cache():
+    place = {"name": "Moscow", "local_names": {"ru": "Москва"},
+             "country": "RU", "lat": 55.75, "lon": 37.61}
+    with patch.object(weather, "get_weather_by_coordinates", return_value={"city": "District"}), \
+         patch.object(weather.storage, "save_weather") as save:
+        result = weather.get_current_weather(selected_city=place)
+    assert result["city"] == "Moscow" and result["city_ru"] == "Москва"
+    save.assert_called_once_with("Moscow", 55.75, 37.61, result,
+                                 country="RU", state=None)
+
+
+def test_russian_query_does_not_translate_unrelated_selected_city():
+    place = {"name": "Berkarar obasy", "requested_name": "Москва",
+             "country": "TM", "lat": 37.4187, "lon": 60.4270}
+    with patch.object(weather, "get_weather_by_coordinates", return_value={"city": "District"}), \
+         patch.object(weather.storage, "save_weather") as save:
+        result = weather.get_current_weather(selected_city=place)
+    assert result["city"] == "Berkarar obasy"
+    assert "city_ru" not in result
+    save.assert_called_once_with("Москва", 37.4187, 60.427, result,
+                                 country="TM", state=None)
+
+
+def test_selected_city_preserves_country_without_russian_name():
+    place = {"name": "London", "country": "GB", "lat": 51.5, "lon": -0.1}
+    with patch.object(weather, "get_weather_by_coordinates", return_value={"city": "District"}), \
+         patch.object(weather.storage, "save_weather") as save:
+        result = weather.get_current_weather(selected_city=place)
+    assert "city_ru" not in result
+    save.assert_called_once_with("London", 51.5, -0.1, result,
+                                 country="GB", state=None)
+
+
 def test_direct_coordinates_keep_weather_locality():
     with patch.object(weather.api_client, "get_api_key", return_value="test"), \
          patch.object(weather.api_client, "get", return_value={**GOOD, "name": "Новая Голландия"}), \

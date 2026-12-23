@@ -18,8 +18,8 @@ def test_choose_second_city_without_regeocoding(capsys):
     find.assert_called_once_with("London")
     get.assert_called_once_with(selected_city=PLACES[1])
     output = capsys.readouterr().out
-    assert "England" in output and "CA" in output and "43.0" in output
-    assert "Совет по одежде" in output
+    assert "England" in output and "Канада" in output and "43.0000" in output
+    assert "Рекомендации" in output
 
 
 def test_cancel_and_invalid_selection(capsys):
@@ -44,7 +44,7 @@ def test_daily_and_hourly_forecast_tables(capsys):
         cli.main()
     assert get.call_count == 2
     output = capsys.readouterr().out
-    assert "неполный день" in output and "Местное время" in output
+    assert "Неполный день" in output and "ПРОГНОЗ НА 24 ЧАСА" in output
     assert "75" in output and "дождь" in output
 
 
@@ -65,3 +65,25 @@ def test_comparison_and_api_error_return_to_menu(capsys):
          patch.object(cli.forecast, "get_forecast", side_effect=ApiError("Ошибка OpenWeather HTTP 401")):
         cli.main()
     assert "Ошибка OpenWeather HTTP 401" in capsys.readouterr().out
+
+
+def test_city_choices_hide_duplicate_region_and_keep_unknown_names(capsys):
+    places = [
+        {"name": "Moscow", "local_names": {"ru": "Москва"}, "state": "Moscow",
+         "country": "RU", "lat": 55.7504461, "lon": 37.6174943},
+        {"name": "Moscow", "local_names": {"ru": "Москва"}, "state": "Idaho",
+         "country": "US", "lat": 46.7324, "lon": -117.0002},
+        {"name": "Berkarar obasy", "state": "Ahal Region", "country": "TM",
+         "lat": 37.4187, "lon": 60.4270},
+        {"name": "Moscow", "local_names": {"ru": "Москва"},
+         "state": "Łódź Voivodeship", "country": "PL", "lat": 51.8158, "lon": 19.6574},
+    ]
+    with patch("builtins.input", side_effect=["Москва", "0"]), \
+         patch.object(cli, "find_cities", return_value=places):
+        assert cli._choose_city() is None
+    output = capsys.readouterr().out
+    assert "Москва, Moscow" not in output
+    assert "Москва, Idaho, США" in output
+    assert "Berkarar obasy, Ahal Region, Туркменистан" in output
+    assert "Москва, Łódź Voivodeship, Польша" in output
+    assert "55.7504, 37.6175" in output

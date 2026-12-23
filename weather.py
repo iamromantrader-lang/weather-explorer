@@ -87,6 +87,9 @@ def validate_city(place):
                   "lat": latitude, "lon": longitude}
         if state is not None:
             result["state"] = state.strip()
+        local_names = place.get("local_names")
+        if isinstance(local_names, dict) and isinstance(local_names.get("ru"), str) and local_names["ru"].strip():
+            result["local_names"] = {"ru": local_names["ru"].strip()}
         return result
     except (TypeError, KeyError, ValueError, WeatherError):
         raise WeatherError("Некорректные данные геокодирования") from None
@@ -183,9 +186,18 @@ def get_current_weather(city=None, latitude=None, longitude=None, selected_city=
     weather = get_weather_by_coordinates(latitude, longitude)
     if city is not None or selected_city is not None:
         weather["city"] = canonical_name
+        russian_name = (place.get("local_names", {}).get("ru")
+                        if selected_city is not None else None)
+        if russian_name:
+            weather["city_ru"] = russian_name
     try:
-        storage.save_weather(city.strip() if city is not None else canonical_name if selected_city is not None else None,
-                             float(latitude), float(longitude), weather)
+        saved_name = (city.strip() if city is not None else
+                      selected_city.get("requested_name", canonical_name)
+                      if selected_city is not None else None)
+        identity = ({"country": place["country"], "state": place.get("state")}
+                    if selected_city is not None else {})
+        storage.save_weather(saved_name, float(latitude), float(longitude), weather,
+                             **identity)
     except RuntimeError:
         pass  # Недоступный кэш не скрывает успешный ответ API.
     return weather
