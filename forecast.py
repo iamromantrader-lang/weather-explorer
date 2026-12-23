@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import math
 
 import api_client
+import storage
 import weather
 
 
@@ -83,6 +84,17 @@ def _daily(intervals):
     return days
 
 
+def from_cached(data, now=None):
+    """Сформировать прогноз из сохранённых интервалов на текущий момент."""
+    current = datetime.now(timezone.utc) if now is None else now.astimezone(timezone.utc)
+    start = current.timestamp()
+    future = [item for item in data["intervals"] if item["timestamp"] > start]
+    return {"city": data["city"], "timezone_offset": data["timezone_offset"],
+            "intervals": future,
+            "next_24_hours": [item for item in future if item["timestamp"] <= start + 86400],
+            "daily": _daily(future)}
+
+
 def get_forecast_by_coordinates(latitude, longitude, now=None):
     """Получить интервалы, ближайшие 24 часа и пять местных календарных дней."""
     lat = weather._coordinate(latitude, "широта", 90)
@@ -114,11 +126,19 @@ def get_forecast_by_coordinates(latitude, longitude, now=None):
             current = now.astimezone(timezone.utc)
         else:
             raise ValueError
+        normalized = {"city": name.strip(), "country": city.get("country"),
+                      "timezone_offset": offset, "intervals": intervals}
         start = current.timestamp()
-        hourly = [item for item in intervals if start < item["timestamp"] <= start + 86400]
-        return {"city": name.strip(), "timezone_offset": offset,
-                "intervals": intervals, "next_24_hours": hourly,
-                "daily": _daily(intervals)}
+        result = {"city": name.strip(), "timezone_offset": offset,
+                  "intervals": intervals,
+                  "next_24_hours": [item for item in intervals
+                                    if start < item["timestamp"] <= start + 86400],
+                  "daily": _daily(intervals)}
+        try:
+            storage.save_forecast(name.strip(), city.get("country"), lat, lon, offset, intervals)
+        except RuntimeError:
+            pass
+        return result
     except (TypeError, KeyError, IndexError, ValueError, OverflowError, OSError):
         raise ForecastError("Некорректные данные прогноза") from None
 
@@ -139,4 +159,10 @@ def get_forecast(city=None, latitude=None, longitude=None, now=None, selected_ci
     result = get_forecast_by_coordinates(latitude, longitude, now=now)
     if city is not None or selected_city is not None:
         result = {**result, "city": canonical_name}
+        if selected_city is not None and "intervals" in result:
+            try:
+                storage.save_forecast(canonical_name, place["country"], latitude, longitude,
+                                      result["timezone_offset"], result["intervals"])
+            except RuntimeError:
+                pass
     return result

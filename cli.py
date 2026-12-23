@@ -1,6 +1,6 @@
 """Русскоязычное консольное меню Weather Explorer."""
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 from colorama import Fore, Style, just_fix_windows_console
 
@@ -134,19 +134,45 @@ def _forecast(choice):
     if mode == "0":
         _warning("Операция отменена.")
         return
+    city = None
+    coordinates = None
     if mode == "1":
         city = _choose_city()
         if city is None:
             return
-        result = forecast.get_forecast(selected_city=city)
     elif mode == "2":
         coordinates = _coordinates()
         if coordinates is None:
             return
-        result = forecast.get_forecast(latitude=coordinates[0], longitude=coordinates[1])
     else:
         _warning("Неизвестный способ поиска.")
         return
+    try:
+        if city is not None:
+            result = forecast.get_forecast(selected_city=city)
+        else:
+            result = forecast.get_forecast(latitude=coordinates[0], longitude=coordinates[1])
+    except ApiError as exc:
+        if not (exc.network_error or str(exc) == "Ошибка OpenWeather HTTP 429"):
+            raise
+        if city is not None:
+            saved = storage.load_forecast(city["lat"], city["lon"],
+                                          city=city["name"], country=city["country"])
+        else:
+            try:
+                saved = storage.load_forecast(float(coordinates[0]), float(coordinates[1]))
+            except ValueError:
+                saved = None
+        if not saved:
+            raise
+        _warning("Прогноз из кэша доступен. Использовать сохранённые данные? [д/н]")
+        if input("Ваш выбор: ").strip().casefold() not in ("д", "да"):
+            raise
+        data, fetched_at = saved
+        received = datetime.fromtimestamp(fetched_at, tz=timezone.utc)
+        age_minutes = int((datetime.now(received.tzinfo) - received).total_seconds() // 60)
+        _warning(f"Источник: прогнозный кэш. Получен: {received:%Y-%m-%d %H:%M:%S} UTC; возраст: {age_minutes} мин.")
+        result = forecast.from_cached(data)
     display.show_forecast(result, daily=choice == "3")
 
 

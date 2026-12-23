@@ -20,3 +20,5 @@ currency_rate.*.tmp
 .vscode/
 weather_cache.json
 weather_cache.*.tmp
+forecast_cache.json
+forecast_cache.*.tmp
