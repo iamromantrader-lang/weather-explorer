@@ -5,6 +5,11 @@ import pytest
 import api_client
 import weather
 
+
+@pytest.fixture(autouse=True)
+def isolated_weather_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(weather.storage, "CACHE_FILE", tmp_path / "weather_cache.json")
+
 GOOD = {"name": "London", "weather": [{"description": "ясно"}],
         "main": {"temp": 12, "feels_like": 10, "humidity": 60, "pressure": 1012},
         "wind": {"speed": 3.5}}

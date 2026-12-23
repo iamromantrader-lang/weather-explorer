@@ -10,6 +10,11 @@ import forecast
 import weather
 
 
+@pytest.fixture(autouse=True)
+def isolated_forecast_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(forecast.storage, "FORECAST_CACHE_FILE", tmp_path / "forecast_cache.json")
+
+
 def entry(timestamp, temp=5, description="ясно", pop=0.25, **extra):
     result = {"dt": timestamp, "main": {"temp": temp, "feels_like": temp - 2,
               "humidity": 60, "pressure": 1010}, "weather": [{"description": description}],

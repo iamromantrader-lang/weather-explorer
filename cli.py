@@ -101,8 +101,10 @@ def _offer_cache(city=None, coordinates=None):
     if input("Ваш выбор: ").strip().casefold() not in ("д", "да"):
         return False
     data, fetched_at = saved
-    received = datetime.fromtimestamp(fetched_at).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
-    _warning(f"Сохранённые данные, получены {received}")
+    received = datetime.fromtimestamp(fetched_at, tz=timezone.utc)
+    age_minutes = int((datetime.now(timezone.utc) - received).total_seconds() // 60)
+    _warning(f"Источник: кэш текущей погоды. Сохранённые данные, получены "
+             f"{received:%Y-%m-%d %H:%M:%S} UTC; возраст: {age_minutes} мин.")
     _show_weather(data)
     return True
 
