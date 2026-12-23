@@ -1,40 +1,38 @@
-"""Простые GET и POST запросы с понятными сообщениями об ошибках."""
+"""GET-клиент для OpenWeather без раскрытия параметров запроса в ошибках."""
+
+import os
 
 import requests
+from dotenv import load_dotenv
+
+
+class ApiError(RuntimeError):
+    """Ошибка запроса к OpenWeather."""
+
+
+def get_api_key():
+    """Загрузить ключ из окружения или локального .env."""
+    load_dotenv()
+    key = os.getenv("OPENWEATHER_API_KEY", "").strip()
+    if not key:
+        raise ApiError("Не задан OPENWEATHER_API_KEY")
+    return key
 
 
 def get(url, params=None, timeout=10):
-    """Получить JSON по HTTP GET."""
-    return _request(requests.get, url, params=params, timeout=timeout)
-
-
-def post(url, data=None, timeout=10):
-    """Отправить JSON по HTTP POST и получить JSON ответа."""
-    return _request(requests.post, url, json=data, timeout=timeout)
-
-
-def _request(send, url, **kwargs):
+    """Получить JSON по GET. URL должен быть без параметров и ключа."""
+    if not url.startswith("https://api.openweathermap.org/") or "?" in url:
+        raise ApiError("Некорректный адрес OpenWeather")
     try:
-        response = send(url, **kwargs)
+        response = requests.get(url, params=params, timeout=timeout)
         response.raise_for_status()
-        result = response.json()
-    except (requests.exceptions.InvalidURL, requests.exceptions.MissingSchema,
-            requests.exceptions.InvalidSchema) as exc:
-        raise RuntimeError(f"Некорректный адрес URL: {url}") from exc
+        return response.json()
     except requests.Timeout as exc:
-        raise RuntimeError(f"Превышено время ожидания ответа: {url}") from exc
-    except requests.ConnectionError as exc:
-        raise RuntimeError(f"Ошибка соединения с сервером: {url}") from exc
+        raise ApiError("Превышено время ожидания OpenWeather") from None
     except requests.HTTPError as exc:
         status = exc.response.status_code if exc.response is not None else response.status_code
-        raise RuntimeError(f"Ошибка HTTP {status}: {url}") from exc
-    except requests.exceptions.JSONDecodeError as exc:
-        if response.text == "":
-            raise RuntimeError(f"Пустой ответ сервера: {url}") from exc
-        raise RuntimeError(f"Некорректный JSON в ответе: {url}") from exc
-    except requests.RequestException as exc:
-        raise RuntimeError(f"Ошибка запроса: {url}: {exc}") from exc
-
-    if result is None or result == "" or result == [] or result == {}:
-        raise RuntimeError(f"Пустой JSON в ответе: {url}")
-    return result
+        raise ApiError(f"Ошибка OpenWeather HTTP {status}") from None
+    except requests.exceptions.JSONDecodeError:
+        raise ApiError("Некорректный JSON в ответе OpenWeather") from None
+    except requests.RequestException:
+        raise ApiError("Сетевая ошибка при обращении к OpenWeather") from None
