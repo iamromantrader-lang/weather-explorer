@@ -2,11 +2,19 @@
 
 from datetime import datetime
 
-import storage
 from colorama import Fore, Style, just_fix_windows_console
 
+import comparison
+import display
+import forecast
+import recommendations
+import storage
 from api_client import ApiError
-from weather import WeatherError, get_current_weather
+from weather import WeatherError, find_cities, get_current_weather, select_city
+
+
+def _warning(message):
+    print(f"{Fore.YELLOW}{message}{Style.RESET_ALL}")
 
 
 def _show_weather(data):
@@ -35,52 +43,151 @@ def _show_weather(data):
     for key, label, unit in extra:
         if key in data:
             print(f"{Fore.GREEN}{label}: {data[key]} {unit}".rstrip() + Style.RESET_ALL)
+    for advice in recommendations.recommend(data):
+        print(f"{Fore.GREEN}Совет по одежде: {advice}{Style.RESET_ALL}")
+
+
+def _choose_city():
+    query = input("Название города (или 0 для отмены): ").strip()
+    if query == "0":
+        _warning("Операция отменена.")
+        return None
+    if not query:
+        _warning("Укажите название города.")
+        return None
+    places = find_cities(query)
+    if len(places) == 1:
+        return places[0]
+    for number, place in enumerate(places, 1):
+        region = f", {place['state']}" if place.get("state") else ""
+        print(f"{Fore.CYAN}{number}{Style.RESET_ALL}. {place['name']}{region}, "
+              f"{place['country']} ({place['lat']}, {place['lon']})")
+    choice = input("Номер города (0 — отмена): ").strip()
+    if choice == "0":
+        _warning("Операция отменена.")
+        return None
+    if not choice.isdecimal():
+        _warning("Укажите номер из списка.")
+        return None
+    try:
+        return select_city(places, int(choice))
+    except WeatherError:
+        _warning("Укажите номер из списка.")
+        return None
+
+
+def _coordinates():
+    latitude = input("Широта (или 0 для нулевой широты): ").strip()
+    longitude = input("Долгота: ").strip()
+    if not latitude or not longitude:
+        _warning("Укажите широту и долготу.")
+        return None
+    return latitude, longitude
+
+
+def _offer_cache(city=None, coordinates=None):
+    if city is not None:
+        saved = storage.load_weather(lat=city["lat"], lon=city["lon"])
+    elif coordinates is not None:
+        try:
+            saved = storage.load_weather(lat=float(coordinates[0]), lon=float(coordinates[1]))
+        except ValueError:
+            return False
+    else:
+        return False
+    if not saved:
+        return False
+    _warning("Сеть недоступна. Использовать сохранённые данные? [д/н]")
+    if input("Ваш выбор: ").strip().casefold() not in ("д", "да"):
+        return False
+    data, fetched_at = saved
+    received = datetime.fromtimestamp(fetched_at).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
+    _warning(f"Сохранённые данные, получены {received}")
+    _show_weather(data)
+    return True
+
+
+def _current(choice):
+    city = None
+    coordinates = None
+    if choice == "1":
+        city = _choose_city()
+        if city is None:
+            return
+    else:
+        coordinates = _coordinates()
+        if coordinates is None:
+            return
+    try:
+        if city is not None:
+            result = get_current_weather(selected_city=city)
+        else:
+            result = get_current_weather(latitude=coordinates[0], longitude=coordinates[1])
+        _show_weather(result)
+    except ApiError as exc:
+        if not (exc.network_error and _offer_cache(city, coordinates)):
+            print(f"{Fore.RED}{exc}{Style.RESET_ALL}")
+
+
+def _forecast(choice):
+    mode = input("Поиск: 1 — город, 2 — координаты, 0 — отмена: ").strip()
+    if mode == "0":
+        _warning("Операция отменена.")
+        return
+    if mode == "1":
+        city = _choose_city()
+        if city is None:
+            return
+        result = forecast.get_forecast(selected_city=city)
+    elif mode == "2":
+        coordinates = _coordinates()
+        if coordinates is None:
+            return
+        result = forecast.get_forecast(latitude=coordinates[0], longitude=coordinates[1])
+    else:
+        _warning("Неизвестный способ поиска.")
+        return
+    display.show_forecast(result, daily=choice == "3")
+
+
+def _compare():
+    print("Первый город:")
+    first = _choose_city()
+    if first is None:
+        return
+    print("Второй город:")
+    second = _choose_city()
+    if second is None:
+        return
+    display.show_comparison(comparison.compare_weather(first, second))
 
 
 def main():
     """Показывать меню до выхода пользователя."""
     just_fix_windows_console()
     while True:
-        print(f"\n{Fore.GREEN}WEATHER EXPLORER v1.0{Style.RESET_ALL}")
-        print(f"{Fore.CYAN}1{Style.RESET_ALL}. Погода по названию города")
-        print(f"{Fore.CYAN}2{Style.RESET_ALL}. Погода по координатам")
-        print(f"{Fore.CYAN}3{Style.RESET_ALL}. Выход")
+        print(f"\n{Fore.GREEN}WEATHER EXPLORER v1.1{Style.RESET_ALL}")
+        for number, title in ((1, "Текущая погода по городу"),
+                              (2, "Текущая погода по координатам"),
+                              (3, "Прогноз на 5 дней"),
+                              (4, "Прогноз на ближайшие 24 часа"),
+                              (5, "Сравнение погоды в двух городах"),
+                              (6, "Выход")):
+            print(f"{Fore.CYAN}{number}{Style.RESET_ALL}. {title}")
         try:
             choice = input("Выберите пункт: ").strip()
-            if choice == "3":
+            if choice == "6":
                 print(f"{Fore.GREEN}Выход.{Style.RESET_ALL}")
                 return
-            if choice == "1":
-                city = input("Название города: ").strip()
-                if not city:
-                    print(f"{Fore.YELLOW}Укажите название города.{Style.RESET_ALL}")
-                    continue
-                result = get_current_weather(city=city)
-            elif choice == "2":
-                latitude = input("Широта: ").strip()
-                longitude = input("Долгота: ").strip()
-                if not latitude or not longitude:
-                    print(f"{Fore.YELLOW}Укажите широту и долготу.{Style.RESET_ALL}")
-                    continue
-                result = get_current_weather(latitude=latitude, longitude=longitude)
+            if choice in ("1", "2"):
+                _current(choice)
+            elif choice in ("3", "4"):
+                _forecast(choice)
+            elif choice == "5":
+                _compare()
             else:
-                print(f"{Fore.YELLOW}Неизвестный пункт меню.{Style.RESET_ALL}")
-                continue
-            _show_weather(result)
-        except ApiError as exc:
-            if exc.network_error:
-                saved = storage.load_weather(city=city) if choice == "1" else storage.load_weather(
-                    lat=float(latitude), lon=float(longitude))
-                if saved:
-                    print(f"{Fore.YELLOW}Сеть недоступна. Использовать сохранённые данные? [д/н]{Style.RESET_ALL}")
-                    if input("Ваш выбор: ").strip().casefold() in ("д", "да"):
-                        weather, fetched_at = saved
-                        received = datetime.fromtimestamp(fetched_at).astimezone().strftime("%Y-%m-%d %H:%M:%S %Z")
-                        print(f"{Fore.YELLOW}Сохранённые данные, получены {received}{Style.RESET_ALL}")
-                        _show_weather(weather)
-                        continue
-            print(f"{Fore.RED}{exc}{Style.RESET_ALL}")
-        except WeatherError as exc:
+                _warning("Неизвестный пункт меню.")
+        except (ApiError, WeatherError, forecast.ForecastError, comparison.ComparisonError) as exc:
             print(f"{Fore.RED}{exc}{Style.RESET_ALL}")
         except (KeyboardInterrupt, EOFError):
             print(f"\n{Fore.YELLOW}Выход.{Style.RESET_ALL}")
