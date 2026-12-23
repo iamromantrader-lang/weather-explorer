@@ -7,6 +7,7 @@ __pycache__/
 htmlcov/
 .env
 .env.*
+!.env.example
 secrets.*
 *.pem
 *.key
@@ -17,3 +18,5 @@ currency_rate.*.tmp
 *.swp
 .idea/
 .vscode/
+weather_cache.json
+weather_cache.*.tmp

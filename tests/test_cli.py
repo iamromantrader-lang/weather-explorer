@@ -1,42 +1,100 @@
-from decimal import Decimal
 from unittest.mock import patch
 
+import pytest
+from colorama import Fore
+
 import cli
-import main
+from api_client import ApiError
+from weather import WeatherError
+
+WEATHER = {"city": "London", "temperature": 12, "feels_like": 10,
+           "description": "ясно", "humidity": 60, "pressure": 1012,
+           "wind_speed": 3.5}
 
 
-def test_rates_default_base_and_return_to_menu(capsys):
-    with patch("builtins.input", side_effect=["1", "", "3"]), patch.object(cli, "get_currency_rates", return_value={"RUB": 90, "EUR": 0.9, "GBP": 0.8}) as get:
-        main.main()
+def run_menu(inputs, result=WEATHER, error=None):
+    with patch("builtins.input", side_effect=inputs), \
+         patch.object(cli, "get_current_weather", side_effect=error, return_value=result) as get_weather:
+        cli.main()
+    return get_weather
+
+
+def test_city_and_result(capsys):
+    get_weather = run_menu(["1", "London", "3"])
+    get_weather.assert_called_once_with(city="London")
     output = capsys.readouterr().out
-    get.assert_called_once_with("USD")
-    assert all(f"{code}:" in output for code in ("RUB", "EUR", "GBP"))
-    assert output.count("CURRENCY EXPLORER v1.0") == 2
-    assert "Выход." in output
+    for text in ("WEATHER EXPLORER v1.0", "Погода по названию города",
+                 "Погода по координатам", "Город: London", "12 °C", "10 °C",
+                 "ясно", "60 %", "1012 гПа", "3.5 м/с"):
+        assert text in output
+    assert Fore.GREEN in output and Fore.CYAN in output
+    assert output.count("WEATHER EXPLORER v1.0") == 2
 
 
-def test_conversion_and_return_to_menu(capsys):
-    with patch("builtins.input", side_effect=["2", " usd ", " rub ", "2", "3"]), patch.object(cli, "convert_currency", return_value=Decimal("180.1234")) as convert:
-        main.main()
-    convert.assert_called_once_with("2", " usd ", " rub ")
+def test_coordinates_include_zero():
+    get_weather = run_menu(["2", "0", "0", "3"])
+    get_weather.assert_called_once_with(latitude="0", longitude="0")
+
+
+@pytest.mark.parametrize("inputs, message", [
+    (["9", "3"], "Неизвестный пункт"),
+    (["1", " ", "3"], "Укажите название"),
+    (["2", "", "0", "3"], "Укажите широту"),
+])
+def test_warnings_return_to_menu(inputs, message, capsys):
+    get_weather = run_menu(inputs)
+    get_weather.assert_not_called()
     output = capsys.readouterr().out
-    assert "USD → RUB: 180.1234" in output
-    assert output.count("CURRENCY EXPLORER v1.0") == 2
+    assert message in output and Fore.YELLOW in output
+    assert output.count("WEATHER EXPLORER v1.0") == 2
 
 
-def test_wrong_choice_and_api_errors_do_not_exit(capsys):
-    with patch("builtins.input", side_effect=["9", "1", "USD", "2", "USD", "RUB", "oops", "3"]), \
-         patch.object(cli, "get_currency_rates", side_effect=RuntimeError("Ошибка HTTP 503")), \
-         patch.object(cli, "convert_currency", side_effect=ValueError("Укажите корректную сумму")):
-        main.main()
+@pytest.mark.parametrize("error", [WeatherError("Некорректная широта"),
+                                   ApiError("Ошибка OpenWeather HTTP 401")])
+def test_errors_return_to_menu(error, capsys):
+    run_menu(["2", "999", "0", "3"], error=error)
     output = capsys.readouterr().out
-    assert "Неизвестный пункт меню" in output
-    assert "Ошибка HTTP 503" in output
-    assert "Укажите корректную сумму" in output
-    assert output.count("CURRENCY EXPLORER v1.0") == 4
+    assert str(error) in output and Fore.RED in output
+    assert output.count("WEATHER EXPLORER v1.0") == 2
+
+
+def test_missing_key_returns_to_menu(capsys):
+    run_menu(["1", "London", "3"], error=ApiError("Не задан OPENWEATHER_API_KEY"))
+    assert "OPENWEATHER_API_KEY" in capsys.readouterr().out
 
 
 def test_eof_exits_cleanly(capsys):
-    with patch("builtins.input", side_effect=EOFError):
-        main.main()
+    run_menu([EOFError()])
     assert "Выход." in capsys.readouterr().out
+
+
+def test_offers_matching_cache_after_network_failure(capsys):
+    with patch("builtins.input", side_effect=["1", "London", "д", "3"]), \
+         patch.object(cli, "get_current_weather", side_effect=ApiError("Сетевая ошибка", network_error=True)), \
+         patch.object(cli.storage, "load_weather", return_value=(WEATHER, 1000)) as load:
+        cli.main()
+    load.assert_called_once_with(city="London")
+    output = capsys.readouterr().out
+    assert "Сохранённые данные" in output and "Город: London" in output
+
+
+def test_no_cache_shows_network_error(capsys):
+    with patch("builtins.input", side_effect=["2", "0", "0", "3"]), \
+         patch.object(cli, "get_current_weather", side_effect=ApiError("Сетевая ошибка", network_error=True)), \
+         patch.object(cli.storage, "load_weather", return_value=None):
+        cli.main()
+    assert "Сетевая ошибка" in capsys.readouterr().out
+
+
+def test_city_cache_uses_requested_name_after_locality_mismatch(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(cli.storage, "CACHE_FILE", tmp_path / "weather_cache.json")
+    weather = {**WEATHER, "city": "Saint Petersburg"}
+    cli.storage.save_weather("Saint Petersburg", 59.938732, 30.316229, weather)
+    with patch("builtins.input", side_effect=["1", "Saint Petersburg", "д", "3"]), \
+         patch.object(cli, "get_current_weather", side_effect=ApiError("Сетевая ошибка", network_error=True)):
+        cli.main()
+    output = capsys.readouterr().out
+    assert "Сохранённые данные" in output
+    assert "Город: Saint Petersburg" in output
+    assert cli.storage.load_weather(city="Новая Голландия") is None
+    assert cli.storage.load_weather(lat=59.938732, lon=30.316229) is not None
